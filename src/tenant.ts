@@ -31,7 +31,9 @@ export function resolveTenant(host: string | null): Tenant | null {
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
     hostname.endsWith(".workers.dev") ||
-    hostname.endsWith(".pages.dev")
+    hostname.endsWith(".pages.dev") ||
+    hostname.endsWith(".vercel.app") ||
+    hostname.endsWith(".githubpreview.dev")
   ) {
     const fallback = (tenants as Record<string, Omit<Tenant, "key">>)[DEFAULT_TENANT];
     return { key: DEFAULT_TENANT, ...fallback };
