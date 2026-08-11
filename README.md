@@ -88,11 +88,23 @@ npm run preview
 
 ---
 
-## ☁️ Deploy
+## 🚀 Deploy
 
-This project is designed to deploy with Cloudflare Workers Builds.
+This project can deploy on either **Vercel** or **Cloudflare Workers**.
 
-Use the same deployment command from the Cloudflare dashboard or CLI:
+### Vercel
+
+Vercel is supported automatically by the Astro configuration.
+
+```sh
+npm run build
+```
+
+Then deploy through Vercel as usual.
+
+### Cloudflare Workers
+
+If you prefer Cloudflare, use the explicit Wrangler config:
 
 ```sh
 npx wrangler deploy --config wrangler.deploy.jsonc
