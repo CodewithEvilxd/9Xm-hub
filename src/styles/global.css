@@ -1,0 +1,19 @@
+@import "tailwindcss";
+/* Full-viewport hero artwork: landscape art on wide screens, the portrait
+   variant on phones. The per-tenant image URLs arrive as CSS variables set
+   inline on the element at render time. */
+.hero-bg {
+  background-image: var(--hero-desktop);
+}
+@media (max-width: 640px) {
+  .hero-bg {
+    background-image: var(--hero-mobile);
+  }
+}
+
+/* The clock's blinking colon. */
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}

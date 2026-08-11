@@ -1,0 +1,404 @@
+---
+import "../styles/global.css";
+import { resolveTenant, tenantAssets } from "../tenant";
+
+interface Track {
+  id: string;
+  youtubeId: string;
+  title: string;
+  artist: string;
+  album: string;
+  cover: string | null;
+  previewUrl: string | null;
+  rawTitle: string;
+}
+
+const tenant = resolveTenant(Astro.request.headers.get("host"));
+if (!tenant) {
+  return new Response("Not found - no tenant", { status: 404 });
+}
+
+// Dynamically import only the tenant's tracks so we don't rely on glob
+// behavior across dev/prod environments.
+let tracks: Track[] = [];
+try {
+  const mod = await import(`../tracks/${tenant.key}.json`);
+  tracks = (mod as any).default ?? (mod as any);
+} catch (err) {
+  tracks = [];
+}
+
+const first = Array.isArray(tracks) && tracks.length > 0 ? tracks[0] : null;
+if (!first) {
+  return new Response("Not found - no tracks", { status: 404 });
+}
+
+const assets = tenantAssets(tenant.key);
+
+// Scrapers need absolute URLs; derive from the host actually being served.
+const origin = `https://${Astro.request.headers.get("host")}`;
+// JPEG, kept under ~200 KB: WhatsApp silently drops preview images that are
+// too heavy (the 1.3 MB PNG never showed). The extension change also busts
+// scrapers' cached copies of the old image URL.
+const ogImage = `${origin}${assets}/og.jpg`;
+---
+
+<html lang="en" class="h-full bg-black antialiased">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content={tenant.tileColor} />
+    <link rel="preload" as="image" href={`${assets}/bg-desktop.png`} media="(min-width: 641px)" />
+    <link rel="preload" as="image" href={`${assets}/bg-mobile.png`} media="(max-width: 640px)" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rozha+One&display=swap"
+      rel="stylesheet"
+    />
+    <title>{tenant.title}</title>
+    <meta name="description" content={tenant.description} />
+    <meta property="og:title" content={tenant.title} />
+    <meta property="og:description" content={tenant.description} />
+    <meta property="og:site_name" content={tenant.title} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={origin} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="675" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={tenant.title} />
+    <meta name="twitter:description" content={tenant.description} />
+    <meta name="twitter:image" content={ogImage} />
+    <link rel="icon" href={`${assets}/favicon.ico`} sizes="any" />
+    <link rel="icon" href={`${assets}/favicon-32x32.png`} type="image/png" sizes="32x32" />
+    <link rel="icon" href={`${assets}/favicon-16x16.png`} type="image/png" sizes="16x16" />
+    <link rel="apple-touch-icon" href={`${assets}/apple-touch-icon.png`} />
+    <link rel="manifest" href="/site.webmanifest" />
+  </head>
+    <!-- NB: black lives on <html>, NOT on body — an in-flow body background
+         paints on top of negative z-index fixed children, which would cover
+         the hero art entirely. The root background paints behind them. -->
+  <body class="min-h-full flex flex-col">
+    <main
+      class="relative flex min-h-dvh flex-1 flex-col items-center justify-between overflow-hidden"
+    >
+      <!-- Background artwork + darkening gradient -->
+      <div
+        class="hero-bg fixed inset-0 -z-10 bg-black bg-cover bg-center bg-no-repeat"
+        style={`--hero-desktop: url(${assets}/bg-desktop.png); --hero-mobile: url(${assets}/bg-mobile.png);`}
+      >
+        <div
+          class="pointer-events-none absolute inset-0 bg-linear-to-b from-black/10 via-transparent to-black/40"
+        >
+        </div>
+      </div>
+
+      <!-- Clock, top left (visitor's local time) -->
+      <div
+        id="clock"
+        class="fixed left-5 top-5 z-20 text-sm font-medium tabular-nums text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)]"
+      >
+        &nbsp;
+      </div>
+
+      <!-- Top right: live online count, Spotify, YT Music -->
+      <div class="fixed right-5 top-5 z-20 flex items-center gap-2">
+        <div
+          id="online-count"
+          class="flex items-center gap-2 rounded-full bg-black/45 px-3 py-2 text-sm font-medium text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)]"
+          aria-live="polite"
+        >
+          <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
+          <span id="online-count-number">36</span>
+          <span class="text-white/70">online</span>
+        </div>
+        <a
+          href={tenant.spotifyLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="group/pill flex items-center gap-2 rounded-full text-sm font-medium text-white p-2.5 sm:py-2 sm:pl-3 sm:pr-3.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] transition hover:opacity-80 active:scale-95"
+          aria-label="Open on Spotify"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="white" aria-hidden="true"
+            ><path
+              d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.42 1.56-.299.421-1.02.599-1.559.3z"
+            ></path></svg
+          >
+          <span class="hidden sm:inline">Spotify</span>
+          <span class="hidden sm:inline-flex">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="white"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              class="-rotate-45 opacity-50 transition group-hover/pill:opacity-90"
+              ><path d="M5 12h14M13 6l6 6-6 6"></path></svg
+            >
+          </span>
+        </a>
+        <a
+          href={tenant.youtubeLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="group/pill flex items-center gap-2 rounded-full text-sm font-medium text-white p-2.5 sm:py-2 sm:pl-3 sm:pr-3.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] transition hover:opacity-80 active:scale-95"
+          aria-label="Open on YouTube Music"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="white" aria-hidden="true"
+            ><path
+              d="M12 0C5.376 0 0 5.376 0 12s5.376 12 12 12 12-5.376 12-12S18.624 0 12 0zm0 19.104c-3.924 0-7.104-3.18-7.104-7.104S8.076 4.896 12 4.896s7.104 3.18 7.104 7.104-3.18 7.104-7.104 7.104zm0-13.332c-3.432 0-6.228 2.796-6.228 6.228S8.568 18.228 12 18.228s6.228-2.796 6.228-6.228S15.432 5.772 12 5.772zM9.684 15.54V8.46L15.816 12l-6.132 3.54z"
+            ></path></svg
+          >
+          <span class="hidden sm:inline">YT Music</span>
+          <span class="hidden sm:inline-flex">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="white"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              class="-rotate-45 opacity-50 transition group-hover/pill:opacity-90"
+              ><path d="M5 12h14M13 6l6 6-6 6"></path></svg
+            >
+          </span>
+        </a>
+        <!-- Desktop-only: the Fullscreen API misbehaves in mobile browsers,
+             so below `sm` the button does not render at all. -->
+        <button
+          id="fullscreen-btn"
+          type="button"
+          class="group/pill hidden items-center gap-2 rounded-full text-sm font-medium text-white p-2.5 sm:flex sm:py-2 sm:pl-3 sm:pr-3.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] transition hover:opacity-80 active:scale-95"
+          aria-label="Toggle fullscreen"
+        >
+          <svg
+            id="fs-enter-icon"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="white"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            ><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"
+            ></path></svg
+          >
+          <svg
+            id="fs-exit-icon"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="white"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            class="hidden"
+            ><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"
+            ></path></svg
+          >
+          <span id="fs-label">Fullscreen</span>
+        </button>
+      </div>
+
+      <!-- Title -->
+      <div class="mt-[14vh] flex flex-col items-center px-6">
+        <h1
+          class="flex flex-col items-center text-center leading-none text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.5)] font-['Rozha_One',serif]"
+        >
+          <span class="text-[clamp(3.5rem,13vw,7rem)]">{tenant.line1}</span>
+          <span class="mt-1 text-[clamp(3.25rem,12.5vw,6.75rem)]">{tenant.line2}</span>
+        </h1>
+      </div>
+
+      <!-- Player -->
+      <div class="mb-[8vh] flex w-full justify-center px-6">
+        <div class="w-full max-w-xl">
+          <!-- Hidden YouTube player mount -->
+          <div class="pointer-events-none absolute h-px w-px overflow-hidden opacity-0">
+            <div id="yt-mount"></div>
+          </div>
+
+          <div
+            class="group relative flex items-center gap-2.5 rounded-full p-2 pr-3 sm:gap-4 sm:p-3 sm:pr-5 bg-white/10 backdrop-blur-2xl backdrop-saturate-150 border border-white/20 shadow-[0_8px_40px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.25)]"
+          >
+            <!-- Spinning record -->
+            <div class="relative h-12 w-12 shrink-0 sm:h-20 sm:w-20">
+              <div
+                id="disc"
+                class="h-full w-full animate-[spin_8s_linear_infinite] overflow-hidden rounded-full shadow-lg ring-1 ring-white/20"
+                style="animation-play-state: paused"
+              >
+                <img
+                  id="cover"
+                  src={first.cover}
+                  alt={`${first.album} artwork`}
+                  class="h-full w-full scale-[1.35] object-cover"
+                />
+                <div
+                  id="cover-fallback"
+                  aria-hidden="true"
+                  class="hidden h-full w-full place-items-center bg-white/10"
+                >
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="white" class="opacity-90"
+                    ><path d="M12 3v10.55A4 4 0 1014 17V7h4V3z"></path></svg
+                  >
+                </div>
+              </div>
+              <div
+                class="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/70 ring-2 ring-white/40"
+              >
+              </div>
+            </div>
+
+            <!-- Track info + seek -->
+            <div class="min-w-0 flex-1">
+              <p id="track-title" class="truncate text-[14px] font-semibold text-white drop-shadow-sm sm:text-[15px]">
+                {first.title}
+              </p>
+              <p id="track-artist" class="truncate text-[12px] text-white/70 sm:text-[13px]">{first.artist}</p>
+              <div class="mt-1 sm:mt-2">
+                <div
+                  id="seek-bar"
+                  class="group/bar relative h-2 w-full cursor-pointer"
+                  role="slider"
+                  aria-label="Seek"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                >
+                  <div
+                    class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/20"
+                  >
+                    <div id="seek-fill" class="h-full rounded-full bg-white/90" style="width:0%"></div>
+                  </div>
+                  <div
+                    id="seek-knob"
+                    class="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover/bar:opacity-100"
+                    style="left:0%"
+                  >
+                  </div>
+                </div>
+                <div
+                  id="time"
+                  class="mt-1 whitespace-nowrap text-left text-[11px] tabular-nums text-white/60 sm:mt-1.5"
+                >
+                  0:00 / 0:00
+                </div>
+              </div>
+            </div>
+
+            <!-- Transport -->
+            <div class="flex items-center gap-0.5 sm:gap-1">
+              <button
+                id="shuffle-btn"
+                type="button"
+                aria-label="Toggle shuffle"
+                aria-pressed="false"
+                class="group/tip relative grid h-8 w-8 place-items-center sm:h-9 sm:w-9 rounded-full text-white/80 transition hover:bg-white/15 hover:text-white active:scale-95"
+              >
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-xl transition-opacity group-hover/tip:opacity-100"
+                  >Shuffle · S</span
+                >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  ><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.8-1.1 2-1.7 3.3-1.7H22"
+                  ></path><path d="m18 2 4 4-4 4"></path><path
+                    d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"></path><path
+                    d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"></path><path d="m18 14 4 4-4 4"
+                  ></path></svg
+                >
+              </button>
+              <button
+                id="prev-btn"
+                type="button"
+                aria-label="Previous track"
+                class="group/tip relative grid h-8 w-8 place-items-center sm:h-9 sm:w-9 rounded-full text-white/80 transition hover:bg-white/15 hover:text-white active:scale-95"
+              >
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-xl transition-opacity group-hover/tip:opacity-100"
+                  >Previous · ←</span
+                >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
+                  ><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"></path></svg
+                >
+              </button>
+              <button
+                id="play-btn"
+                type="button"
+                aria-label="Play"
+                aria-pressed="false"
+                disabled
+                class="group/tip relative grid h-10 w-10 place-items-center sm:h-11 sm:w-11 rounded-full bg-white text-black shadow-lg transition hover:scale-105 active:scale-95 disabled:opacity-50"
+              >
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-xl transition-opacity group-hover/tip:opacity-100"
+                  >Play / Pause · Space</span
+                >
+                <svg
+                  id="play-icon"
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg
+                >
+                <svg
+                  id="pause-icon"
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  class="hidden"><path d="M7 5h4v14H7zm6 0h4v14h-4z"></path></svg
+                >
+              </button>
+              <button
+                id="next-btn"
+                type="button"
+                aria-label="Next track"
+                class="group/tip relative grid h-8 w-8 place-items-center sm:h-9 sm:w-9 rounded-full text-white/80 transition hover:bg-white/15 hover:text-white active:scale-95"
+              >
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-xl transition-opacity group-hover/tip:opacity-100"
+                  >Next · →</span
+                >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
+                  ><path d="M16 6h2v12h-2zm-2 6L5.5 6v12z"></path></svg
+                >
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Per-tenant data for the (shared, static) client bundle -->
+    <script type="application/json" id="tenant-data" set:html={JSON.stringify({ tenantKey: tenant.key, tracks })}></script>
+    <script src="/scripts/player.js" defer></script>
+  </body>
+</html>
