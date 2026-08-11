@@ -198,14 +198,16 @@
   function loadYouTubeApi() {
     const w = window;
     if (w.YT?.Player) return Promise.resolve(w.YT);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const prev = w.onYouTubeIframeAPIReady;
       w.onYouTubeIframeAPIReady = () => {
         prev?.();
         resolve(w.YT);
       };
       const script = document.createElement("script");
-      script.src = "https://www.youtube-nocookie.com/iframe_api";
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      script.onerror = () => reject(new Error("YouTube iframe API failed to load"));
       document.head.appendChild(script);
     });
   }
@@ -222,6 +224,7 @@
           rel: 0,
           modestbranding: 1,
           iv_load_policy: 3,
+          origin: window.location.origin,
         },
         events: {
           onReady: () => {
