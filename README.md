@@ -1,8 +1,8 @@
 # 9XM Morning Music Channel
 
-A brandable Astro site that serves a multi-tenant radio experience for subdomains like `9xm.scenes.wtf` and `paris.scenes.wtf`.
+A brandable Astro site that serves the 9XM radio experience for `9xm.scenes.wtf`.
 
-This repo is built with Astro and Cloudflare Workers so the same codebase renders tenant-specific branding, hero art, playlist links, and track catalogs based on the request host.
+This repo is built with Astro and Cloudflare Workers so the same codebase renders tenant-specific branding, hero art, playlist links, and track catalogs for 9XM based on the request host.
 
 ---
 
@@ -23,8 +23,7 @@ This repo is built with Astro and Cloudflare Workers so the same codebase render
 ├── public/                  # static assets, tenant hero art, icons, and scripts
 │   ├── scripts/player.js
 │   └── tenants/
-│       ├── 9xm/
-│       └── paris/
+│       └── 9xm/
 ├── src/
 │   ├── pages/
 │   │   ├── api/online.ts
@@ -35,8 +34,7 @@ This repo is built with Astro and Cloudflare Workers so the same codebase render
 │   ├── tenant.ts
 │   ├── tenants.json
 │   └── tracks/
-│       ├── 9xm.json
-│       └── paris.json
+│       └── 9xm.json
 ├── astro.config.mjs
 ├── package.json
 ├── tsconfig.json
