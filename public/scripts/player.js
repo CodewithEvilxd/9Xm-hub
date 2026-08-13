@@ -61,8 +61,12 @@
   let userWantsPause = false;
 
   // Silent audio loop to keep browser audio thread active in background/lockscreen
-  const silentAudio = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=");
+  const silentAudio = document.createElement("audio");
+  silentAudio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
   silentAudio.loop = true;
+  silentAudio.setAttribute("playsinline", "true");
+  silentAudio.style.display = "none";
+  document.body.appendChild(silentAudio);
 
   // Web Audio Context Keep-Alive to maintain Chrome audio thread priority
   let audioCtx = null;
