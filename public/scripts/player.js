@@ -272,9 +272,9 @@
   if (tracks.length > 0) {
     loadYouTubeApi().then((api) => {
       player = new api.Player("yt-mount", {
-        host: "https://www.youtube-nocookie.com",
         videoId: tracks[index].youtubeId,
         playerVars: {
+          enablejsapi: 1,
           controls: 0,
           disablekb: 1,
           playsinline: 1,
