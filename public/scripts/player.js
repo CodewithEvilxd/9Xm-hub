@@ -58,6 +58,33 @@
   let shuffle = false;
   let player = null;
   let playing = false;
+  let userWantsPause = false;
+
+  // Silent audio loop to keep browser audio thread active in background/lockscreen
+  const silentAudio = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=");
+  silentAudio.loop = true;
+
+  // Web Audio Context Keep-Alive to maintain Chrome audio thread priority
+  let audioCtx = null;
+  function initAudioContext() {
+    try {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          gain.gain.value = 0.001; // virtually silent
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+        }
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    } catch (e) {}
+  }
 
   const disc = document.getElementById("disc");
   const cover = document.getElementById("cover");
@@ -127,6 +154,31 @@
     }
   }
 
+  function updateMediaSession(t) {
+    if ("mediaSession" in navigator && t) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: t.title,
+        artist: t.artist,
+        album: "9XM Radio",
+        artwork: t.cover ? [{ src: t.cover, sizes: "512x512", type: "image/png" }] : [],
+      });
+      try {
+        navigator.mediaSession.setActionHandler("play", () => {
+          userWantsPause = false;
+          player?.playVideo();
+          silentAudio.play().catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler("pause", () => {
+          userWantsPause = true;
+          player?.pauseVideo();
+          silentAudio.pause();
+        });
+        navigator.mediaSession.setActionHandler("previoustrack", () => goTo(stepIndex(-1)));
+        navigator.mediaSession.setActionHandler("nexttrack", () => goTo(stepIndex(1)));
+      } catch (e) {}
+    }
+  }
+
   function showTrack(i) {
     const t = tracks[i];
     if (!t) return;
@@ -147,6 +199,7 @@
         coverFallback.classList.add("grid");
       }
     }
+    updateMediaSession(t);
   }
 
   function goTo(i) {
@@ -232,9 +285,26 @@
           },
           onStateChange: (e) => {
             const S = window.YT.PlayerState;
-            if (e.data === S.PLAYING) setPlaying(true);
-            else if (e.data === S.PAUSED) setPlaying(false);
-            else if (e.data === S.ENDED) goTo(stepIndex(1));
+            if (e.data === S.PLAYING) {
+              userWantsPause = false;
+              setPlaying(true);
+              silentAudio.play().catch(() => {});
+              if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+            } else if (e.data === S.PAUSED) {
+              if (!userWantsPause && (document.hidden || document.visibilityState === "hidden")) {
+                // Background auto-pause prevention: keep playing if user didn't manually pause
+                setTimeout(() => {
+                  player?.playVideo();
+                  silentAudio.play().catch(() => {});
+                }, 100);
+              } else {
+                setPlaying(false);
+                silentAudio.pause();
+                if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+              }
+            } else if (e.data === S.ENDED) {
+              goTo(stepIndex(1));
+            }
           },
         },
       });
@@ -245,10 +315,51 @@
 
   if (playBtn) {
     playBtn.addEventListener("click", () => {
-      if (playing) player?.pauseVideo();
-      else player?.playVideo();
+      initAudioContext();
+      if (playing) {
+        userWantsPause = true;
+        player?.pauseVideo();
+        silentAudio.pause();
+      } else {
+        userWantsPause = false;
+        player?.playVideo();
+        silentAudio.play().catch(() => {});
+      }
     });
   }
+
+  // Continuous background audio keep-alive: Resumes playback immediately if browser or OS pauses while in background
+  setInterval(() => {
+    if (playing && !userWantsPause && player && typeof player.getPlayerState === "function") {
+      try {
+        const state = player.getPlayerState();
+        if (state === window.YT?.PlayerState?.PAUSED || state === window.YT?.PlayerState?.BUFFERING) {
+          player.playVideo();
+          silentAudio.play().catch(() => {});
+          if (audioCtx && audioCtx.state === "suspended") {
+            audioCtx.resume().catch(() => {});
+          }
+        }
+      } catch (err) {}
+    }
+  }, 300);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (playing && !userWantsPause && player?.playVideo) {
+        player.playVideo();
+        silentAudio.play().catch(() => {});
+      }
+    } else {
+      if (playing && player?.getPlayerState && !userWantsPause) {
+        const state = player.getPlayerState();
+        if (state !== window.YT?.PlayerState?.PLAYING) {
+          player.playVideo();
+          silentAudio.play().catch(() => {});
+        }
+      }
+    }
+  });
 
   const prevBtn = document.getElementById("prev-btn");
   const nextBtn = document.getElementById("next-btn");
@@ -322,4 +433,185 @@
     const duration = player.getDuration() || 0;
     updateSeekMeter(current, duration);
   }, 400);
+
+  // --- Live Ephemeral Chat Implementation ---
+  const chatToggleBtn = document.getElementById("chat-toggle-btn");
+  const chatCloseBtn = document.getElementById("chat-close-btn");
+  const chatModal = document.getElementById("chat-modal");
+  const chatUnreadBadge = document.getElementById("chat-unread-badge");
+  const chatMessagesEl = document.getElementById("chat-messages");
+  const chatEmptyState = document.getElementById("chat-empty-state");
+  const chatForm = document.getElementById("chat-form");
+  const chatInput = document.getElementById("chat-input");
+  const chatSendBtn = document.getElementById("chat-send-btn");
+  const chatNicknameInput = document.getElementById("chat-nickname-input");
+
+  let isChatOpen = false;
+
+  // Nickname handling
+  const defaultNickname = `Listener #${visitorId.slice(-4)}`;
+  let currentNickname = localStorage.getItem("listener-nickname") || defaultNickname;
+  if (chatNicknameInput) {
+    chatNicknameInput.value = currentNickname;
+    chatNicknameInput.addEventListener("change", () => {
+      const val = chatNicknameInput.value.trim();
+      currentNickname = val ? val.slice(0, 16) : defaultNickname;
+      chatNicknameInput.value = currentNickname;
+      localStorage.setItem("listener-nickname", currentNickname);
+    });
+  }
+
+  // Active messages tracking map: msgId -> { el, timestamp }
+  const activeMessageMap = new Map();
+
+  function toggleChatModal(show) {
+    isChatOpen = typeof show === "boolean" ? show : !isChatOpen;
+    if (chatModal) {
+      chatModal.classList.toggle("hidden", !isChatOpen);
+    }
+    if (isChatOpen) {
+      if (chatUnreadBadge) chatUnreadBadge.classList.add("hidden");
+      if (chatInput) chatInput.focus();
+    }
+  }
+
+  if (chatToggleBtn) {
+    chatToggleBtn.addEventListener("click", () => toggleChatModal());
+  }
+  if (chatCloseBtn) {
+    chatCloseBtn.addEventListener("click", () => toggleChatModal(false));
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement("div");
+    div.textContent = text || "";
+    return div.innerHTML;
+  }
+
+  function renderMessageItem(msg) {
+    if (activeMessageMap.has(msg.id)) return;
+
+    if (chatEmptyState) {
+      chatEmptyState.classList.add("hidden");
+    }
+
+    const isSelf = msg.senderId === visitorId;
+    const item = document.createElement("div");
+    item.id = `chat-msg-${msg.id}`;
+    item.className = `relative overflow-hidden rounded-2xl p-3 transition-all duration-300 border shadow-lg ${
+      isSelf
+        ? "bg-gradient-to-br from-amber-500/20 via-amber-600/15 to-orange-600/10 border-amber-400/35 text-right rounded-tr-xs shadow-[0_4px_16px_rgba(245,158,11,0.12)]"
+        : "bg-white/10 backdrop-blur-md border-white/15 text-left rounded-tl-xs"
+    }`;
+
+    item.innerHTML = `
+      <div class="flex items-center justify-between gap-2 text-[10px] text-white/70 mb-1">
+        <span class="font-bold tracking-wide ${isSelf ? "text-amber-300" : "text-amber-400"}">${escapeHtml(msg.senderName)}</span>
+        <span class="text-[9px] font-mono text-amber-300/90 bg-amber-400/10 px-1.5 py-0.5 rounded-md border border-amber-400/20 self-destruct-timer">10.0s</span>
+      </div>
+      <p class="text-xs text-white/95 leading-relaxed break-words font-normal">${escapeHtml(msg.text)}</p>
+      <div class="absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)] transition-all duration-75 progress-bar" style="width: 100%"></div>
+    `;
+
+    if (chatMessagesEl) {
+      chatMessagesEl.appendChild(item);
+      chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    }
+
+    activeMessageMap.set(msg.id, {
+      el: item,
+      timestamp: msg.timestamp,
+    });
+
+    if (!isChatOpen && !isSelf) {
+      if (chatUnreadBadge) chatUnreadBadge.classList.remove("hidden");
+    }
+  }
+
+  // 100ms loop for smooth 10-second countdown progress bar & DOM removal
+  setInterval(() => {
+    const now = Date.now();
+    const TTL = 10000;
+
+    for (const [id, data] of activeMessageMap.entries()) {
+      const elapsed = now - data.timestamp;
+      const remaining = Math.max(0, TTL - elapsed);
+      const pct = (remaining / TTL) * 100;
+
+      if (remaining <= 0) {
+        if (data.el && data.el.parentNode) {
+          data.el.style.opacity = "0";
+          data.el.style.transform = "scale(0.95)";
+          setTimeout(() => {
+            if (data.el.parentNode) data.el.parentNode.removeChild(data.el);
+            if (chatMessagesEl && chatMessagesEl.children.length === 1 && chatEmptyState) {
+              chatEmptyState.classList.remove("hidden");
+            }
+          }, 200);
+        }
+        activeMessageMap.delete(id);
+      } else {
+        const progressEl = data.el.querySelector(".progress-bar");
+        const timerEl = data.el.querySelector(".self-destruct-timer");
+        if (progressEl) progressEl.style.width = `${pct}%`;
+        if (timerEl) timerEl.textContent = `${(remaining / 1000).toFixed(1)}s`;
+      }
+    }
+  }, 100);
+
+  // Fetch messages from backend
+  async function syncChatMessages() {
+    try {
+      const res = await fetch(`/api/chat?tenant=${encodeURIComponent(tenantKey)}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.messages)) {
+        data.messages.forEach(renderMessageItem);
+      }
+    } catch (err) {
+      console.warn("Chat sync failed:", err);
+    }
+  }
+
+  // Poll chat every 1.2s
+  syncChatMessages();
+  setInterval(syncChatMessages, 1200);
+
+  // Handle message submission
+  if (chatForm) {
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!chatInput) return;
+      const text = chatInput.value.trim();
+      if (!text) return;
+
+      chatInput.value = "";
+      if (chatSendBtn) chatSendBtn.disabled = true;
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tenant: tenantKey,
+            senderId: visitorId,
+            senderName: currentNickname,
+            text: text,
+          }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data.message) {
+            renderMessageItem(data.message);
+          }
+        }
+      } catch (err) {
+        console.warn("Send message failed:", err);
+      } finally {
+        if (chatSendBtn) chatSendBtn.disabled = false;
+        if (chatInput) chatInput.focus();
+      }
+    });
+  }
 })();
